@@ -1,0 +1,63 @@
+name: Telegram Channel Auto-Poster
+
+on:
+  schedule:
+    # 1. Hindi Current Affairs: Daily at 7:00 AM IST (01:30 UTC)
+    - cron: "30 1 * * *"
+
+    # 2. Motivational Quotes (2x Daily IST): 8:00 AM & 8:00 PM IST
+    - cron: "30 2,14 * * *"
+
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Task to run manually"
+        required: true
+        default: "all"
+        type: choice
+        options:
+          - all
+          - current_affairs
+          - quote
+
+permissions:
+  contents: write
+
+jobs:
+  autopost:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Determine mode and run bot
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            MODE="${{ github.event.inputs.mode }}"
+          elif [ "${{ github.event.schedule }}" = "30 1 * * *" ]; then
+            MODE="current_affairs"
+          else
+            MODE="quote"
+          fi
+          echo "Running mode: $MODE"
+          python bot.py --mode "$MODE"
+
+      - name: Commit updated state.json
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add state.json
+          git diff --staged --quiet || git commit -m "chore: update telegram bot state"
+          git push
