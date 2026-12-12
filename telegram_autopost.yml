@@ -2,11 +2,20 @@ name: Telegram Channel Auto-Poster
 
 on:
   schedule:
-    # 1. Hindi Current Affairs: Daily at 7:00 AM IST (01:30 UTC)
+    # 1. The Hindu Exam Update: Daily at 7:00 AM IST (01:30 UTC)
     - cron: "30 1 * * *"
 
     # 2. Motivational Quotes (2x Daily IST): 8:00 AM & 8:00 PM IST
     - cron: "30 2,14 * * *"
+
+    # 3. Rajasthan Special Current Affairs: Daily at 10:00 AM IST (04:30 UTC)
+    - cron: "30 4 * * *"
+
+    # 4. RBSE Board Updates (Class 10 & 12): Daily at 1:00 PM IST (07:30 UTC)
+    - cron: "30 7 * * *"
+
+    # 5. Govt New Yojana Update: Daily at 5:00 PM IST (11:30 UTC)
+    - cron: "30 11 * * *"
 
   workflow_dispatch:
     inputs:
@@ -17,7 +26,10 @@ on:
         type: choice
         options:
           - all
-          - current_affairs
+          - the_hindu
+          - yojana
+          - rajasthan
+          - rbse
           - quote
 
 permissions:
@@ -47,7 +59,13 @@ jobs:
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             MODE="${{ github.event.inputs.mode }}"
           elif [ "${{ github.event.schedule }}" = "30 1 * * *" ]; then
-            MODE="current_affairs"
+            MODE="the_hindu"
+          elif [ "${{ github.event.schedule }}" = "30 4 * * *" ]; then
+            MODE="rajasthan"
+          elif [ "${{ github.event.schedule }}" = "30 7 * * *" ]; then
+            MODE="rbse"
+          elif [ "${{ github.event.schedule }}" = "30 11 * * *" ]; then
+            MODE="yojana"
           else
             MODE="quote"
           fi
