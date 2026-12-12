@@ -2,7 +2,7 @@ name: Telegram Channel Auto-Poster
 
 on:
   schedule:
-    # 1. The Hindu Exam Update: Daily at 7:00 AM IST (01:30 UTC)
+    # 1. The Hindu Exam Update (Hindi): Daily at 7:00 AM IST (01:30 UTC)
     - cron: "30 1 * * *"
 
     # 2. Motivational Quotes (2x Daily IST): 8:00 AM & 8:00 PM IST
