@@ -11,6 +11,7 @@ from typing import Any
 from urllib.parse import quote_plus
 
 import requests
+from deep_translator import GoogleTranslator
 
 STATE_FILE = Path("state.json")
 QUOTES_FILE = Path("quotes.json")
@@ -50,10 +51,11 @@ HINDI_MONTHS = {
 }
 
 BRAND_FOOTER = (
+    "━━━━━━━━━━━━━━━━━━━━\n"
     "📚 <b>PARIDHI LIVE</b> — <i>सपनों से सफलता तक</i>\n"
     "📝 फ्री नोट्स, डेली क्विज़ और परीक्षा-आधारित टेस्ट सीरीज़ के लिए:\n"
     "📲 <b>App:</b> Download from Play Store (PARIDHI LIVE)\n"
-    "▶️ <b>YouTube:</b> Subscribe PARIDHI LIVE\n"
+    "▶️ <b>YouTube:</b> <a href=\"https://www.youtube.com/@ParidhiLive\">Subscribe PARIDHI LIVE</a>\n"
     "👉 <b>Join Telegram:</b> @Joinparidhi"
 )
 
@@ -63,16 +65,22 @@ def ist_date_str() -> str:
     return f"{now.day} {HINDI_MONTHS[now.month]} {now.year}"
 
 
-def build_footer(update_label: str, hashtags: str) -> str:
-    return (
-        "━━━━━━━━━━━━━━━━━━━━\n"
-        f"📌 <b>Update Type:</b> {html.escape(update_label)}\n"
-        f"{BRAND_FOOTER}\n"
-        f"{hashtags}"
-    )
+def build_footer(hashtags: str) -> str:
+    return f"{BRAND_FOOTER}\n{hashtags}"
 
 
-def clean_html_text(raw: str, max_len: int = 230) -> str:
+def translate_to_hindi(text: str) -> str:
+    if not text:
+        return ""
+    try:
+        translated = GoogleTranslator(source="en", target="hi").translate(text[:4500])
+        return (translated or text).strip()
+    except Exception as exc:
+        print(f"Warning: translation failed, using original text: {exc}", file=sys.stderr)
+        return text
+
+
+def clean_html_text(raw: str, max_len: int = 240) -> str:
     text = html.unescape(raw or "")
     text = re.sub(r"<[^>]+>", " ", text)
     text = re.sub(r"\s+", " ", text).strip()
@@ -115,16 +123,16 @@ def send_telegram_message(bot_token: str, chat_id: str, text: str, disable_previ
         raise RuntimeError(f"Telegram API error {resp.status_code}: {resp.text}")
 
 
-def fetch_rss_items(url: str, limit: int = 20) -> list[dict[str, str]]:
+def fetch_rss_items(url: str, limit: int = 20, summary_len: int = 240) -> list[dict[str, str]]:
     resp = requests.get(url, headers=HEADERS, timeout=REQUEST_TIMEOUT)
     resp.raise_for_status()
     root = ET.fromstring(resp.content)
 
     items: list[dict[str, str]] = []
     for item in root.findall(".//item")[:limit]:
-        title = clean_html_text(item.findtext("title") or "", max_len=180)
+        title = clean_html_text(item.findtext("title") or "", max_len=200)
         link = (item.findtext("link") or "").strip()
-        summary = clean_html_text(item.findtext("description") or "", max_len=230)
+        summary = clean_html_text(item.findtext("description") or "", max_len=summary_len)
         if title and link:
             items.append({"title": title, "link": link, "summary": summary})
     return items
@@ -135,7 +143,7 @@ def post_the_hindu(bot_token: str, chat_id: str, state: dict[str, Any]) -> bool:
     new_items: list[dict[str, str]] = []
 
     try:
-        for item in fetch_rss_items(THE_HINDU_NATIONAL_RSS, limit=15):
+        for item in fetch_rss_items(THE_HINDU_NATIONAL_RSS, limit=15, summary_len=240):
             if item["link"] not in posted:
                 new_items.append(item)
                 posted.add(item["link"])
@@ -150,25 +158,23 @@ def post_the_hindu(bot_token: str, chat_id: str, state: dict[str, Any]) -> bool:
         return False
 
     lines = [
-        f"📰 <b>THE HINDU EXAM UPDATE | {ist_date_str()}</b>",
-        "<i>(National News &amp; Key Facts for UPSC / RAS / SSC / Banking)</i>\n",
+        f"📰 <b>द हिंदू परीक्षा अपडेट (हिंदी में) | {ist_date_str()}</b>",
+        "<i>(UPSC / RAS / SSC / Banking के लिए मुख्य राष्ट्रीय समाचार एवं तथ्य)</i>\n",
     ]
     for idx, item in enumerate(new_items, start=1):
-        safe_title = html.escape(item["title"])
+        hi_title = html.escape(translate_to_hindi(item["title"]))
         safe_link = html.escape(item["link"], quote=True)
-        block = f"<b>{idx}.</b> <a href=\"{safe_link}\">{safe_title}</a>\n"
+        block = f"<b>{idx}.</b> <a href=\"{safe_link}\">{hi_title}</a>\n"
         if item["summary"] and item["summary"].lower() != item["title"].lower():
-            block += f"🔹 <b>Key Fact:</b> {html.escape(item['summary'])}\n"
+            hi_summary = html.escape(translate_to_hindi(item["summary"]))
+            block += f"🔹 <b>मुख्य तथ्य:</b> {hi_summary}\n"
         lines.append(block)
 
-    lines.append(build_footer(
-        "The Hindu Daily Current Affairs",
-        "#TheHindu #CurrentAffairs #ExamPrep #ParidhiLive",
-    ))
+    lines.append(build_footer("#TheHindu #CurrentAffairs #HindiGK #ExamPrep #ParidhiLive"))
     send_telegram_message(bot_token, chat_id, "\n".join(lines), disable_preview=True)
 
     state.setdefault("posted_hindu_links", []).extend(item["link"] for item in new_items)
-    print(f"Posted {len(new_items)} The Hindu items.")
+    print(f"Posted {len(new_items)} The Hindu items in Hindi.")
     return True
 
 
@@ -176,9 +182,8 @@ def post_govt_yojana(bot_token: str, chat_id: str, state: dict[str, Any]) -> boo
     posted = set(state.get("posted_yojana_links", []))
     new_items: list[dict[str, Any]] = []
 
-    # 1. PIB Hindi releases matching Yojana / Scheme keywords
     try:
-        for item in fetch_rss_items(PIB_HINDI_RSS, limit=25):
+        for item in fetch_rss_items(PIB_HINDI_RSS, limit=25, summary_len=320):
             if item["link"] in posted:
                 continue
             combined = f"{item['title']} {item['summary']}"
@@ -190,10 +195,9 @@ def post_govt_yojana(bot_token: str, chat_id: str, state: dict[str, Any]) -> boo
     except Exception as exc:
         print(f"Warning: failed to fetch PIB Yojana items: {exc}", file=sys.stderr)
 
-    # 2. Fill remaining slots from Google News Hindi Yojana search
     if len(new_items) < 5:
         try:
-            for item in fetch_rss_items(YOJANA_NEWS_RSS, limit=10):
+            for item in fetch_rss_items(YOJANA_NEWS_RSS, limit=10, summary_len=240):
                 if item["link"] not in posted:
                     new_items.append({**item, "source": "सरकारी योजना समाचार", "has_summary": False})
                     posted.add(item["link"])
@@ -207,22 +211,19 @@ def post_govt_yojana(bot_token: str, chat_id: str, state: dict[str, Any]) -> boo
         return False
 
     lines = [
-        f"🏛️ <b>GOVT NEW YOJANA UPDATE | {ist_date_str()}</b>",
-        "<i>(केंद्र एवं राज्य सरकार की प्रमुख नई योजनाएं — परीक्षा उपयोगी)</i>\n",
+        f"🏛️ <b>सरकारी नई योजना अपडेट (Govt Yojana) | {ist_date_str()}</b>",
+        "<i>(योजना का नाम, मुख्य उद्देश्य, लाभ एवं परीक्षा उपयोगी तथ्य)</i>\n",
     ]
     for idx, item in enumerate(new_items, start=1):
         safe_title = html.escape(item["title"])
         safe_link = html.escape(item["link"], quote=True)
-        block = f"<b>{idx}.</b> <a href=\"{safe_link}\">{safe_title}</a>\n"
+        block = f"<b>{idx}. योजना / पहल:</b> <a href=\"{safe_link}\">{safe_title}</a>\n"
         if item["has_summary"] and item["summary"] and item["summary"].lower() != item["title"].lower():
-            block += f"🔹 <b>मुख्य तथ्य:</b> {html.escape(item['summary'])}\n"
-        block += f"<i>स्रोत: {html.escape(item['source'])}</i>\n"
+            block += f"🔹 <b>मुख्य विवरण व लाभ:</b> {html.escape(item['summary'])}\n"
+        block += f"📌 <i>स्रोत: {html.escape(item['source'])}</i>\n"
         lines.append(block)
 
-    lines.append(build_footer(
-        "Govt New Yojana & Schemes Update",
-        "#GovtSchemes #SarkariYojana #CurrentAffairs #ParidhiLive",
-    ))
+    lines.append(build_footer("#GovtSchemes #SarkariYojana #CurrentAffairs #ParidhiLive"))
     send_telegram_message(bot_token, chat_id, "\n".join(lines), disable_preview=True)
 
     state.setdefault("posted_yojana_links", []).extend(item["link"] for item in new_items)
@@ -250,7 +251,7 @@ def post_rajasthan_ca(bot_token: str, chat_id: str, state: dict[str, Any]) -> bo
         return False
 
     lines = [
-        f"🐪 <b>RAJASTHAN CURRENT AFFAIRS | {ist_date_str()}</b>",
+        f"🐪 <b>राजस्थान विशेष करेंट अफेयर्स | {ist_date_str()}</b>",
         "<i>(RAS, CET, REET, Patwar व राजस्थान की सभी परीक्षाओं हेतु)</i>\n",
     ]
     for idx, item in enumerate(new_items, start=1):
@@ -258,10 +259,7 @@ def post_rajasthan_ca(bot_token: str, chat_id: str, state: dict[str, Any]) -> bo
         safe_link = html.escape(item["link"], quote=True)
         lines.append(f"<b>{idx}.</b> <a href=\"{safe_link}\">{safe_title}</a>")
 
-    lines.append("\n" + build_footer(
-        "Rajasthan Special Current Affairs",
-        "#RajasthanGK #RAS #CET #RajasthanCurrentAffairs #ParidhiLive",
-    ))
+    lines.append("\n" + build_footer("#RajasthanGK #RAS #CET #RajasthanCurrentAffairs #ParidhiLive"))
     send_telegram_message(bot_token, chat_id, "\n".join(lines), disable_preview=True)
 
     state.setdefault("posted_raj_links", []).extend(item["link"] for item in new_items)
@@ -289,7 +287,7 @@ def post_rbse_updates(bot_token: str, chat_id: str, state: dict[str, Any]) -> bo
         return False
 
     lines = [
-        f"📢 <b>RBSE BOARD EXAM UPDATE (Class 10 &amp; 12) | {ist_date_str()}</b>",
+        f"📢 <b>RBSE बोर्ड परीक्षा अपडेट (Class 10 &amp; 12) | {ist_date_str()}</b>",
         "<i>(राजस्थान माध्यमिक शिक्षा बोर्ड, अजमेर — ताज़ा सूचनाएं)</i>\n",
     ]
     for idx, item in enumerate(new_items, start=1):
@@ -297,10 +295,7 @@ def post_rbse_updates(bot_token: str, chat_id: str, state: dict[str, Any]) -> bo
         safe_link = html.escape(item["link"], quote=True)
         lines.append(f"<b>{idx}.</b> <a href=\"{safe_link}\">{safe_title}</a>")
 
-    lines.append("\n" + build_footer(
-        "RBSE Board Exam News & Alerts",
-        "#RBSE #RajasthanBoard #Class10 #Class12 #ParidhiLive",
-    ))
+    lines.append("\n" + build_footer("#RBSE #RajasthanBoard #Class10 #Class12 #ParidhiLive"))
     send_telegram_message(bot_token, chat_id, "\n".join(lines), disable_preview=True)
 
     state.setdefault("posted_rbse_links", []).extend(item["link"] for item in new_items)
@@ -325,13 +320,10 @@ def post_motivational_quote(bot_token: str, chat_id: str, state: dict[str, Any])
     author = html.escape(entry.get("author", "अज्ञात").strip())
 
     message = (
-        f"✨ <b>MOTIVATIONAL QUOTE | {ist_date_str()}</b> ✨\n\n"
+        f"✨ <b>आज का प्रेरक विचार | {ist_date_str()}</b> ✨\n\n"
         f"“{quote_text}”\n"
         f"— <i>{author}</i>\n\n"
-        + build_footer(
-            "Daily Motivational Quote",
-            "#Motivation #Suvichar #HindiQuotes #ParidhiLive",
-        )
+        + build_footer("#Motivation #Suvichar #HindiQuotes #ParidhiLive")
     )
     send_telegram_message(bot_token, chat_id, message, disable_preview=True)
 
